@@ -20,7 +20,7 @@
 	Visuals:UpdateNames({ TextSize = 18 }) -- change options while running
 
 	-- keep streamed-out characters loaded (asks the server to stream around each player's last known spot)
-	Visuals:SetLoader(true, { Interval = 0.15, Timeout = 15 })
+	Visuals:SetLoader(true, { Interval = 0.15, Timeout = 15, MaxDistance = 2000 }) -- skips players further than MaxDistance
 
 	Visuals:Destroy() -- removes every drawing and stops everything
 ]]
@@ -114,6 +114,7 @@ local NameDefaults = {
 	ShowDistance = true,
 	ShowHealth = false,
 	ShowUnloaded = true, -- draw streamed-out players at their last known spot (dimmed, marked "last seen")
+	UnloadedTimeout = 5, -- ...but only for this many seconds after they were last loaded, then hide them
 	MaxDistance = math.huge,
 	Font = 2,
 	Outline = true,
@@ -158,7 +159,7 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 		return
 	end
 
-	local State = { Texts = {}, Options = {} }
+	local State = { Texts = {}, Options = {}, LastLive = {} }
 	for Key, Value in pairs(NameDefaults) do
 		State.Options[Key] = Value
 	end
@@ -178,6 +179,7 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 
 	State.Removing = Players.PlayerRemoving:Connect(function(Player)
 		local Text = State.Texts[Player]
+		State.LastLive[Player] = nil
 		if Text then
 			State.Texts[Player] = nil
 			self:Remove(Text)
@@ -211,7 +213,12 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 				if Character and Character.Parent then
 					local Position, Live = HeadPosition(Character)
 					local Distance = (Position - MyPosition).Magnitude
-					if (Live or O.ShowUnloaded) and Distance <= O.MaxDistance then
+					local Now = os.clock()
+					if Live or not State.LastLive[Player] then
+						State.LastLive[Player] = Now -- never seen loaded yet: the timeout starts now
+					end
+					local Recent = Live or (O.ShowUnloaded and Now - State.LastLive[Player] <= (O.UnloadedTimeout or math.huge))
+					if Recent and Distance <= O.MaxDistance then
 						local Screen, OnScreen = Camera:WorldToViewportPoint(Position)
 						if OnScreen then
 							local Label = (O.GetName or DefaultName)(Player)
@@ -299,7 +306,7 @@ function BagrogiDrawing:SetLoader(Enabled, Options)
 		end
 		return
 	end
-	local Loader = { Running = true, Interval = 0.15, Timeout = 15 }
+	local Loader = { Running = true, Interval = 0.15, Timeout = 15, MaxDistance = math.huge }
 	for Key, Value in pairs(Options or {}) do
 		Loader[Key] = Value
 	end
@@ -315,9 +322,13 @@ function BagrogiDrawing:SetLoader(Enabled, Options)
 				if Character and Character.Parent then
 					local Root = RootOf(Character)
 					local Position = Root and Root.Position or Character:GetPivot().Position
-					task.spawn(pcall, function()
-						LocalPlayer:RequestStreamAroundAsync(Position, Loader.Timeout)
-					end)
+					local Mine = LocalPlayer.Character and RootOf(LocalPlayer.Character)
+					local Far = Mine and (Position - Mine.Position).Magnitude > (Loader.MaxDistance or math.huge)
+					if not Far then
+					-- one request at a time: they queue up, and piling them on would delay every other
+					-- stream request in the game (and the hub) and leak threads
+					pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, Position, Loader.Timeout)
+					end
 				end
 			end
 			task.wait(Loader.Interval)
