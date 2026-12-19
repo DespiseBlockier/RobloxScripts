@@ -1206,7 +1206,29 @@ local function getMouse()
 		return location
 	end
 	local inset = GuiService:GetGuiInset()
-	return Vector2.new(location.X - inset.X + 1, location.Y - inset.Y)
+	return Vector2.new(location.X - inset.X, location.Y - inset.Y)
+end
+
+-- true while `object` is on screen: every ancestor is visible and `box` isn't clipped away
+-- by a collapsed folder/window (those shrink and clip instead of going invisible)
+local function guiShown(object, box)
+	local boxPos, boxSize = box.AbsolutePosition, box.AbsoluteSize
+	while object and object ~= ScreenGui do
+		if object:IsA("GuiObject") then
+			if not object.Visible then
+				return false
+			end
+			if object.ClipsDescendants then
+				local pos, size = object.AbsolutePosition, object.AbsoluteSize
+				if boxPos.Y + boxSize.Y > pos.Y + size.Y + 1 or boxPos.Y < pos.Y - 1
+					or boxPos.X + boxSize.X > pos.X + size.X + 1 or boxPos.X < pos.X - 1 then
+					return false
+				end
+			end
+		end
+		object = object.Parent
+	end
+	return object == ScreenGui
 end
 
 --// Themes
@@ -2048,8 +2070,10 @@ library = {
 							text = "New Color Picker",
 							color = Color3.new(1, 0, 0),
 							position = UDim2.new(0, 100, 0, 100),
+							detached = false, -- false: opens under the button and follows the main window; true: its own draggable window
 						})
 						.handle(colorOptions)
+					self.detached = colorOptions.detached
 
 					local colorPickerButton = new("ColorPicker")
 					colorPickerButton.Parent = items
@@ -2070,20 +2094,92 @@ library = {
 
 					text.Text = colorOptions.text
 
+					-- attached (normal) color picker helpers, same behaviour as attached dropdowns
+					local attachConnection
+					local hoveringButton = false
+					button.MouseEnter:Connect(function()
+						hoveringButton = true
+					end)
+					button.MouseLeave:Connect(function()
+						hoveringButton = false
+					end)
+
+					local function attachedPosition()
+						return UDim2.new(0, button.AbsolutePosition.X, 0, button.AbsolutePosition.Y + button.AbsoluteSize.Y + 2)
+					end
+
+					local function stopFollowing()
+						if attachConnection then
+							attachConnection:Disconnect()
+							attachConnection = nil
+						end
+					end
+
+					function self.hide()
+						self.visible = false
+						colorPicker.Visible = false
+						stopFollowing()
+					end
+
+					local function startFollowing()
+						stopFollowing()
+						attachConnection = RunService.RenderStepped:Connect(function()
+							if not colorPicker.Parent or not guiShown(colorPickerButton, button) then
+								self.hide()
+								return
+							end
+							colorPicker.Position = attachedPosition()
+							if not isTopMost(colorPicker) then
+								setTopMost(colorPicker)
+							end
+						end)
+					end
+
 					button.MouseButton1Click:Connect(function()
 						self.visible = not self.visible
 						colorPicker.Visible = self.visible
 						if self.visible then
-							colorPicker.Position = UDim2.new(
-								0,
-								colorPickerButton.AbsolutePosition.X + colorPickerButton.AbsoluteSize.X,
-								0,
-								colorPickerButton.AbsolutePosition.Y
-							)
+							if self.detached then
+								colorPicker.Position = UDim2.new(
+									0,
+									colorPickerButton.AbsolutePosition.X + colorPickerButton.AbsoluteSize.X,
+									0,
+									colorPickerButton.AbsolutePosition.Y
+								)
+							else
+								colorPicker.Position = attachedPosition()
+								startFollowing()
+							end
 							self.open()
 							setTopMost(colorPicker)
+						else
+							stopFollowing()
 						end
 					end)
+
+					-- attached pickers close when you click outside both the picker and its main window
+					-- (picking a color doesn't close it; releasing a drag isn't a click)
+					mouse.InputBegan:Connect(function()
+						if self.visible and not self.detached and not hoveringButton and not colorpicking and colorPicker.Parent then
+							local topMost = findBrowsingTopMost()
+							if topMost ~= colorPicker and topMost ~= main then
+								self.hide()
+							end
+						end
+					end)
+
+					function self.setDetached(detached)
+						self.detached = detached and true or false
+						dragger.setEnabled(colorPicker, self.detached)
+						if self.visible then
+							if self.detached then
+								stopFollowing()
+							else
+								startFollowing()
+							end
+						end
+					end
+					dragger.setEnabled(colorPicker, self.detached)
 
 					local colorCache = {}
 					function self.close()
@@ -2277,6 +2373,7 @@ library = {
 					end
 
 					function self:Destroy()
+						stopFollowing()
 						colorPickerButton:Destroy()
 						colorPicker:Destroy()
 					end
@@ -2340,25 +2437,7 @@ library = {
 					end)
 
 					local function buttonShown()
-						local boxPos, boxSize = outer.AbsolutePosition, outer.AbsoluteSize
-						local object = dropdownButton
-						while object and object ~= ScreenGui do
-							if object:IsA("GuiObject") then
-								if not object.Visible then
-									return false
-								end
-								-- collapsed folders/windows shrink and clip instead of going invisible
-								if object.ClipsDescendants then
-									local pos, size = object.AbsolutePosition, object.AbsoluteSize
-									if boxPos.Y + boxSize.Y > pos.Y + size.Y + 1 or boxPos.Y < pos.Y - 1
-										or boxPos.X + boxSize.X > pos.X + size.X + 1 or boxPos.X < pos.X - 1 then
-										return false
-									end
-								end
-							end
-							object = object.Parent
-						end
-						return object == ScreenGui
+						return guiShown(dropdownButton, outer)
 					end
 
 					local function attachedPosition()
