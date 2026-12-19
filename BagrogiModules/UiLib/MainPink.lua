@@ -2924,6 +2924,7 @@ library = {
 						local o = p(typeOptions)
 						o.type = type
 						o.self.Parent = self.self
+						register(o, typeOptions, self.path) -- docked switches/sliders/dropdowns save like any other
 
 						return o
 					end
@@ -3021,6 +3022,8 @@ library = {
 						o.self.Parent = folderItems
 						if o.type == "folder" then
 							o.path = tostring(self.path) .. "/" .. tostring(o.options.text)
+						elseif o.type == "dock" then
+							o.path = self.path
 						end
 						register(o, typeOptions, self.path)
 
@@ -3078,6 +3081,8 @@ library = {
 				if o.type == "folder" then
 					o.updated:Connect(updateCanvas)
 					o.path = tostring(tabOptions.text) .. "/" .. tostring(o.options.text)
+				elseif o.type == "dock" then
+					o.path = tabOptions.text
 				end
 				register(o, typeOptions, tabOptions.text)
 
