@@ -1197,8 +1197,16 @@ do
 	end)
 end
 
+-- mouse position in the same space as AbsolutePosition (removes the top bar inset,
+-- which is 58px with the current Roblox top bar instead of the old 36)
+local GuiService = game:GetService("GuiService")
 local function getMouse()
-	return Vector2.new(UserInputService:GetMouseLocation().X + 1, UserInputService:GetMouseLocation().Y - 35)
+	local location = UserInputService:GetMouseLocation()
+	if ScreenGui.IgnoreGuiInset then
+		return location
+	end
+	local inset = GuiService:GetGuiInset()
+	return Vector2.new(location.X - inset.X + 1, location.Y - inset.Y)
 end
 
 --// Themes
