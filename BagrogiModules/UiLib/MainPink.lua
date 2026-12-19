@@ -2402,9 +2402,11 @@ library = {
 							rounding = options.rounding,
 							selectioncolor = Color3.fromRGB(124, 53, 70),
 							detached = false, -- false: opens under the button and follows the main window; true: its own draggable window
+							multi = false, -- true: pick several options; selected/event give an array of names
 						})
 						.handle(dropdownOptions)
 					self.detached = dropdownOptions.detached
+					self.multi = dropdownOptions.multi
 
 					local dropdownButton = new("Dropdown")
 					local dropdownWindow = new("DropdownWindow")
@@ -2586,7 +2588,85 @@ library = {
 					dropdownItems.ChildRemoved:Connect(updateCanvas)
 
 					local dropdownObjects = {}
+					local optionOrder = {} -- names in the order they were added
+
+					--// multi select
+					local multiSet = {} -- name -> true
+					local function setValueText(str)
+						if #str > 40 then
+							str = str:sub(1, 37) .. "..."
+						end
+						inner:FindFirstChild("Value").Text = str
+						dropdownWindow:FindFirstChild("Content"):FindFirstChild("Selected").Text = str
+					end
+					local function applyMulti()
+						local list = {}
+						for _, optionName in ipairs(optionOrder) do
+							local dropdownObject = rawget(dropdownObjects, optionName)
+							local on = multiSet[optionName] == true
+							if dropdownObject then
+								dropdownObject.selected = on
+								resize(
+									dropdownObject.object:GetChildren()[1],
+									{ ImageColor3 = on and dropdownOptions.selectioncolor or Color3.fromRGB(42, 46, 42) },
+									0.1
+								)
+							end
+							if on then
+								table.insert(list, optionName)
+							end
+						end
+						self.selected = list
+						setValueText(#list > 0 and string.format("[ %s ]", table.concat(list, ", ")) or "[ None ]")
+						if not self.eventBlock then
+							self.event:Fire(table.clone(list))
+						end
+					end
+					-- "Any" means no filter: picking it clears the rest, picking anything else clears it
+					local function toggleMulti(name)
+						local hasAny = rawget(dropdownObjects, "Any") ~= nil
+						if name == "Any" then
+							table.clear(multiSet)
+							multiSet.Any = true
+						else
+							multiSet[name] = not multiSet[name] or nil
+							multiSet.Any = nil
+							if next(multiSet) == nil and hasAny then
+								multiSet.Any = true
+							end
+						end
+						applyMulti()
+					end
+					local function setMulti(value)
+						local names = {}
+						if type(value) == "table" then
+							names = value
+						elseif type(value) == "string" then
+							for part in value:gmatch("[^,]+") do
+								table.insert(names, (part:gsub("^%s+", ""):gsub("%s+$", "")))
+							end
+						end
+						table.clear(multiSet)
+						for _, name in ipairs(names) do
+							if rawget(dropdownObjects, name) then
+								multiSet[name] = true
+							end
+						end
+						if multiSet.Any or (next(multiSet) == nil and rawget(dropdownObjects, "Any")) then
+							table.clear(multiSet)
+							if rawget(dropdownObjects, "Any") then
+								multiSet.Any = true
+							end
+						end
+						applyMulti()
+					end
+
+					-- name; for multi dropdowns also an array of names or "A,B"
 					function self.set(name)
+						if self.multi then
+							setMulti(name)
+							return
+						end
 						local dropdownObject = rawget(dropdownObjects, name)
 						if dropdownObject then
 							dropdownObject.Select()
@@ -2602,6 +2682,7 @@ library = {
 							string.format("object already exists in dropdown '%s'", dropdownOptions.text)
 						)
 						rawset(dropdownObjects, name, dropdownObject)
+						table.insert(optionOrder, name)
 
 						local dropdownOption = new("DropdownOption")
 						dropdownObject.object = dropdownOption
@@ -2616,6 +2697,10 @@ library = {
 						end)
 
 						function dropdownObject.Select()
+							if self.multi then
+								toggleMulti(name) -- multi dropdowns stay open while picking
+								return
+							end
 							self.selected = name
 							for i, v in next, dropdownObjects do
 								v.selected = false
@@ -2663,6 +2748,11 @@ library = {
 							table.clear(dropdownObject)
 							rawset(dropdownObject, name, nil)
 							rawset(dropdownObjects, name, nil)
+							local index = table.find(optionOrder, name)
+							if index then
+								table.remove(optionOrder, index)
+							end
+							multiSet[name] = nil
 						end
 
 						return dropdownObject
@@ -2995,7 +3085,7 @@ library = {
 					__index = function(self, idx)
 						return rawget(rawget(self, "event"), idx)
 					end,
-					__newindex = function() end,
+					__newindex = rawset, -- the element itself still needs to set new fields (e.g. a dropdown's first selection)
 				})
 			end
 
@@ -3224,7 +3314,7 @@ library = {
 					o.set(value)
 				elseif o.type == "slider" and type(value) == "number" then
 					o.set(value)
-				elseif o.type == "dropdown" and type(value) == "string" and o.set then
+				elseif o.type == "dropdown" and o.set and (type(value) == "string" or (type(value) == "table" and rawget(o, "multi"))) then
 					o.set(value)
 				end
 			end
