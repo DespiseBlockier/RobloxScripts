@@ -108,11 +108,14 @@ local function DefaultName(Player)
 	return Player.Name
 end
 
---// Player names
+--// Player ESP: names, boxes, health bars, distance
 local NameDefaults = {
 	TextSize = 14,
-	ShowDistance = true,
-	ShowHealth = false,
+	ShowNames = true, -- the name text (off = only boxes / health bars / distance)
+	ShowDistance = true, -- under the character when close (CloseDistance), in the name when further
+	ShowHealth = false, -- a bar on the left of the character
+	ShowBox = false, -- a box around the character
+	CloseDistance = 250, -- distance shows under the character up to here
 	ShowUnloaded = true, -- draw streamed-out players at their last known spot (dimmed, marked "last seen")
 	UnloadedTimeout = 5, -- ...but only for this many seconds after they were last loaded, then hide them
 	MaxDistance = math.huge,
@@ -125,6 +128,8 @@ local NameDefaults = {
 	-- no overlapping: a name that would cover another one moves up above it (closest players keep their spot)
 	Declutter = true,
 	Spacing = 1, -- pixels between stacked names
+	BoxThickness = 1,
+	HealthBarWidth = 3,
 }
 
 function BagrogiDrawing:UpdateNames(Options)
@@ -143,6 +148,11 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 			for _, Text in pairs(self.Names.Texts) do
 				self:Remove(Text)
 			end
+			for _, Extra in pairs(self.Names.Extras) do
+				for _, Object in pairs(Extra) do
+					self:Remove(Object)
+				end
+			end
 			if self.Names.Removing then
 				self.Names.Removing:Disconnect()
 			end
@@ -159,7 +169,7 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 		return
 	end
 
-	local State = { Texts = {}, Options = {}, LastLive = {} }
+	local State = { Texts = {}, Extras = {}, Options = {}, LastLive = {} }
 	for Key, Value in pairs(NameDefaults) do
 		State.Options[Key] = Value
 	end
@@ -177,12 +187,44 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 		return Text
 	end
 
+	-- the box, health bar and distance text of a player
+	local function ExtrasFor(Player)
+		local Extra = State.Extras[Player]
+		if not Extra then
+			Extra = {
+				BoxOutline = self:Create("Square", { Filled = false, Color = Color3.new(0, 0, 0), Thickness = 3, Visible = false }),
+				Box = self:Create("Square", { Filled = false, Thickness = 1, Visible = false }),
+				HealthBack = self:Create("Square", { Filled = true, Color = Color3.new(0, 0, 0), Transparency = 0.6, Visible = false }),
+				HealthFill = self:Create("Square", { Filled = true, Visible = false }),
+				Distance = self:Create("Text", { Center = true, Outline = true, Visible = false }),
+			}
+			State.Extras[Player] = Extra
+		end
+		return Extra
+	end
+
+	local function HideExtras(Player)
+		local Extra = State.Extras[Player]
+		if Extra then
+			for _, Object in pairs(Extra) do
+				Object.Visible = false
+			end
+		end
+	end
+
 	State.Removing = Players.PlayerRemoving:Connect(function(Player)
 		local Text = State.Texts[Player]
 		State.LastLive[Player] = nil
 		if Text then
 			State.Texts[Player] = nil
 			self:Remove(Text)
+		end
+		local Extra = State.Extras[Player]
+		if Extra then
+			State.Extras[Player] = nil
+			for _, Object in pairs(Extra) do
+				self:Remove(Object)
+			end
 		end
 	end)
 
@@ -194,6 +236,31 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 
 	local function Overlaps(A, B)
 		return A.X1 < B.X2 and B.X1 < A.X2 and A.Y1 < B.Y2 and B.Y1 < A.Y2
+	end
+
+	-- the character's box on screen: from the root part's frame, about 4 wide and from feet to head top
+	local function ScreenBox(Camera, Character)
+		local Root = Character:FindFirstChild("HumanoidRootPart")
+		local Head = Character:FindFirstChild("Head")
+		if not (Root and Head) then
+			return nil
+		end
+		local Up = Root.CFrame.UpVector
+		local Top = Head.Position + Up * (Head.Size.Y / 2 + 0.3)
+		local Scale = Root.Size.Y / 2 -- R6 root is 2 tall at full size
+		local Bottom = Root.Position - Up * (3 * Scale)
+		local Half = 1.6 * Scale
+		local Right = Camera.CFrame.RightVector * Half
+		local MinX, MinY, MaxX, MaxY = math.huge, math.huge, -math.huge, -math.huge
+		for _, Point in ipairs({ Top + Right, Top - Right, Bottom + Right, Bottom - Right }) do
+			local Screen, OnScreen = Camera:WorldToViewportPoint(Point)
+			if Screen.Z <= 0 then
+				return nil
+			end
+			MinX, MaxX = math.min(MinX, Screen.X), math.max(MaxX, Screen.X)
+			MinY, MaxY = math.min(MinY, Screen.Y), math.max(MaxY, Screen.Y)
+		end
+		return MinX, MinY, MaxX, MaxY
 	end
 
 	State.Connection = RunService.RenderStepped:Connect(function()
@@ -209,7 +276,7 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 			if Player ~= LocalPlayer then
 				local Character = Player.Character
 				local Text = TextFor(Player)
-				local Shown = false
+				local Shown, ExtrasShown = false, false
 				if Character and Character.Parent then
 					local Position, Live = HeadPosition(Character)
 					local Distance = (Position - MyPosition).Magnitude
@@ -221,33 +288,82 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 					if Recent and Distance <= O.MaxDistance then
 						local Screen, OnScreen = Camera:WorldToViewportPoint(Position)
 						if OnScreen then
-							local Label = (O.GetName or DefaultName)(Player)
-							if O.ShowHealth and Live then
+							local Ok, Color = pcall(O.GetColor or DefaultColor, Player)
+							Color = Ok and typeof(Color) == "Color3" and Color or Color3.new(1, 1, 1)
+							local Size = SizeFor(O, Distance)
+							local DistanceText = ("%dm"):format(math.floor(Distance + 0.5))
+
+							-- box, health bar and close-range distance (loaded characters only)
+							local X1, Y1, X2, Y2
+							local Close = O.ShowDistance and Live and Distance <= (O.CloseDistance or 250)
+							if Live and (O.ShowBox or O.ShowHealth or Close) then
+								X1, Y1, X2, Y2 = ScreenBox(Camera, Character)
+							end
+							if X1 then
+								local Extra = ExtrasFor(Player)
+								ExtrasShown = true
+								local BoxPos, BoxSize = Vector2.new(X1, Y1), Vector2.new(X2 - X1, Y2 - Y1)
+								Extra.Box.Visible = O.ShowBox == true
+								Extra.BoxOutline.Visible = O.ShowBox == true
+								if O.ShowBox then
+									Extra.Box.Position, Extra.Box.Size = BoxPos, BoxSize
+									Extra.Box.Color = Color
+									Extra.Box.Thickness = O.BoxThickness or 1
+									Extra.BoxOutline.Position, Extra.BoxOutline.Size = BoxPos, BoxSize
+									Extra.BoxOutline.Thickness = (O.BoxThickness or 1) + 2
+								end
 								local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-								if Humanoid then
-									Label = Label .. (" [%d HP]"):format(math.floor(Humanoid.Health + 0.5))
+								local ShowBar = O.ShowHealth and Humanoid ~= nil
+								Extra.HealthBack.Visible = ShowBar
+								Extra.HealthFill.Visible = ShowBar
+								if ShowBar then
+									local Health = math.clamp(Humanoid.Health / math.max(Humanoid.MaxHealth, 1), 0, 1)
+									local W = O.HealthBarWidth or 3
+									local BarX = X1 - W - 3
+									Extra.HealthBack.Position = Vector2.new(BarX - 1, Y1 - 1)
+									Extra.HealthBack.Size = Vector2.new(W + 2, (Y2 - Y1) + 2)
+									local FillHeight = (Y2 - Y1) * Health
+									Extra.HealthFill.Position = Vector2.new(BarX, Y2 - FillHeight)
+									Extra.HealthFill.Size = Vector2.new(W, FillHeight)
+									Extra.HealthFill.Color = Color3.fromRGB(255, 60, 60):Lerp(Color3.fromRGB(70, 230, 90), Health)
+								end
+								Extra.Distance.Visible = Close == true
+								if Close then
+									Extra.Distance.Text = DistanceText
+									Extra.Distance.Size = math.max(Size - 1, 7)
+									Extra.Distance.Color = Color
+									Extra.Distance.Font = O.Font
+									Extra.Distance.Position = Vector2.new((X1 + X2) / 2, Y2 + 2)
 								end
 							end
-							if O.ShowDistance then
-								Label = Label .. (" [%dm]"):format(math.floor(Distance + 0.5))
+
+							local Label = (O.GetName or DefaultName)(Player)
+							if O.ShowDistance and not (Close and X1) then
+								Label = Label .. (" [%s]"):format(DistanceText)
 							end
 							if not Live then
 								Label = Label .. " (last seen)"
 							end
-							local Ok, Color = pcall(O.GetColor or DefaultColor, Player)
-							local Size = SizeFor(O, Distance)
 							Text.Text = Label
-							Text.Color = Ok and typeof(Color) == "Color3" and Color or Color3.new(1, 1, 1)
+							Text.Color = Color
 							Text.Size = Size
 							Text.Font = O.Font
 							Text.Outline = O.Outline
 							Text.Transparency = Live and 1 or 0.55
-							table.insert(Entries, { Text = Text, X = Screen.X, Y = Screen.Y - Size, Size = Size, Label = Label, Distance = Distance, Live = Live })
-							Shown = true
+							-- the name sits just above the box when there is one, else above the head
+							local AnchorY = (X1 and O.ShowBox) and (Y1 - Size - 2) or (Screen.Y - Size)
+							local AnchorX = X1 and (X1 + X2) / 2 or Screen.X
+							if O.ShowNames ~= false then
+								table.insert(Entries, { Text = Text, X = AnchorX, Y = AnchorY, Size = Size, Label = Label, Distance = Distance, Live = Live })
+								Shown = true
+							end
 						end
 					end
 				end
 				Text.Visible = Shown
+				if not ExtrasShown then
+					HideExtras(Player)
+				end
 			end
 		end
 
