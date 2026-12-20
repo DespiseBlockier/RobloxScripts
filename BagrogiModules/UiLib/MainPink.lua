@@ -2468,14 +2468,33 @@ library = {
 						stopFollowing()
 					end
 
-					local function startFollowing()
+					-- Smooth: glide from where it is to its spot beside the main window (eased, ~0.3s), then follow
+					local function startFollowing(Smooth)
 						stopFollowing()
+						local glideFrom = Smooth and dropdownWindow.AbsolutePosition or nil
+						local glideStart = os.clock()
+						local glideTime = 0.3
 						attachConnection = RunService.RenderStepped:Connect(function()
 							if not dropdownWindow.Parent or not buttonShown() then
 								self.hide()
 								return
 							end
-							dropdownWindow.Position = attachedPosition()
+							local target = attachedPosition()
+							if glideFrom then
+								local alpha = math.clamp((os.clock() - glideStart) / glideTime, 0, 1)
+								alpha = 1 - (1 - alpha) ^ 3 -- ease out
+								if alpha >= 1 then
+									glideFrom = nil
+								else
+									target = UDim2.new(
+										0,
+										glideFrom.X + (target.X.Offset - glideFrom.X) * alpha,
+										0,
+										glideFrom.Y + (target.Y.Offset - glideFrom.Y) * alpha
+									)
+								end
+							end
+							dropdownWindow.Position = target
 							if not isTopMost(dropdownWindow) then
 								setTopMost(dropdownWindow)
 							end
@@ -2530,20 +2549,30 @@ library = {
 					detachButton.Parent = dropdownWindow
 					dropdownWindow:FindFirstChild("Title").Size = UDim2.new(1, -86, 1, 0)
 
+					local hoveringDetach = false
 					function self.setDetached(detached)
 						self.detached = detached and true or false
-						dragger.setEnabled(dropdownWindow, self.detached)
+						dragger.setEnabled(dropdownWindow, self.detached and not hoveringDetach)
 						detachButton.Text = self.detached and "Attach" or "Detach"
 						if self.visible then
 							if self.detached then
 								stopFollowing()
 							else
-								dropdownWindow.Position = attachedPosition()
-								startFollowing()
+								startFollowing(true)
 							end
 						end
 					end
 					dragger.setEnabled(dropdownWindow, self.detached)
+					-- pressing the button must not also start dragging the window (that drag kept tweening
+					-- after the click and fought the attach, which made it shake)
+					detachButton.MouseEnter:Connect(function()
+						hoveringDetach = true
+						dragger.setEnabled(dropdownWindow, false)
+					end)
+					detachButton.MouseLeave:Connect(function()
+						hoveringDetach = false
+						dragger.setEnabled(dropdownWindow, self.detached)
+					end)
 					detachButton.Text = self.detached and "Attach" or "Detach"
 					detachButton.MouseButton1Click:Connect(function()
 						self.setDetached(not self.detached)
