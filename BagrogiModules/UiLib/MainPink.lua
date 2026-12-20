@@ -2401,7 +2401,7 @@ library = {
 							color = Color3.fromRGB(124, 53, 70),
 							rounding = options.rounding,
 							selectioncolor = Color3.fromRGB(124, 53, 70),
-							detached = false, -- false: opens under the button and follows the main window; true: its own draggable window
+							detached = false, -- false: opens to the right of the main window (top lined up) and follows it; true: its own draggable window
 							multi = false, -- true: pick several options; selected/event give an array of names
 						})
 						.handle(dropdownOptions)
@@ -2442,8 +2442,17 @@ library = {
 						return guiShown(dropdownButton, outer)
 					end
 
+					-- beside the main window (right edge, tops lined up) so it never covers the window's own
+					-- buttons (clicks used to go through the list to whatever was under it). If there's no
+					-- room on the right of the screen it goes on the left instead.
 					local function attachedPosition()
-						return UDim2.new(0, outer.AbsolutePosition.X, 0, outer.AbsolutePosition.Y + outer.AbsoluteSize.Y + 2)
+						local gap = 6
+						local x = main.AbsolutePosition.X + main.AbsoluteSize.X + gap
+						local screenWidth = ScreenGui.AbsoluteSize.X
+						if screenWidth > 0 and x + dropdownWindow.AbsoluteSize.X > screenWidth then
+							x = main.AbsolutePosition.X - dropdownWindow.AbsoluteSize.X - gap
+						end
+						return UDim2.new(0, x, 0, main.AbsolutePosition.Y)
 					end
 
 					local function stopFollowing()
@@ -2505,18 +2514,40 @@ library = {
 						end
 					end)
 
+					-- "Detach"/"Attach" button in the dropdown's title bar: per dropdown, switch between following
+					-- the main window and being its own draggable window
+					local detachButton = Instance.new("TextButton")
+					detachButton.Name = "Detach"
+					detachButton.BackgroundTransparency = 1
+					detachButton.AnchorPoint = Vector2.new(1, 0)
+					detachButton.Position = UDim2.new(1, -6, 0, 2)
+					detachButton.Size = UDim2.new(0, 50, 0, 18)
+					detachButton.ZIndex = 5
+					detachButton.Font = Enum.Font.Merriweather
+					detachButton.TextSize = 12
+					detachButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+					detachButton.TextXAlignment = Enum.TextXAlignment.Right
+					detachButton.Parent = dropdownWindow
+					dropdownWindow:FindFirstChild("Title").Size = UDim2.new(1, -86, 1, 0)
+
 					function self.setDetached(detached)
 						self.detached = detached and true or false
 						dragger.setEnabled(dropdownWindow, self.detached)
+						detachButton.Text = self.detached and "Attach" or "Detach"
 						if self.visible then
 							if self.detached then
 								stopFollowing()
 							else
+								dropdownWindow.Position = attachedPosition()
 								startFollowing()
 							end
 						end
 					end
 					dragger.setEnabled(dropdownWindow, self.detached)
+					detachButton.Text = self.detached and "Attach" or "Detach"
+					detachButton.MouseButton1Click:Connect(function()
+						self.setDetached(not self.detached)
+					end)
 
 					dropdownWindow:FindFirstChild("Expand").MouseButton1Click:Connect(function()
 						if self.isopen then
@@ -3141,13 +3172,13 @@ library = {
 			main.Position = pos
 		end
 
-		--// Settings tab (opt-in): Window.newSettings({ text = "Settings", folder = "BagrogiHub", name = "<hub name>", values = <table> })
+		--// Settings tab (opt-in): Window.newSettings({ text = "Settings", folder = "Bagrogi", name = "<hub name>", values = <table> })
 		-- Call it after all your other elements exist so saved configs can find them.
 		function self.newSettings(settingsOptions)
 			settingsOptions = settings
 				.new({
 					text = "Settings",
-					folder = "BagrogiHub",
+					folder = "Bagrogi",
 					name = options.text,
 					values = {}, -- your script's values table; saved/loaded as the config
 				})
