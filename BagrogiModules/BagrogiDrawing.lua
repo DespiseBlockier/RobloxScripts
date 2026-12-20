@@ -114,6 +114,9 @@ local NameDefaults = {
 	ShowNames = true, -- the name text (off = only boxes / health bars / distance)
 	ShowDistance = true, -- under the character when close (CloseDistance), in the name when further
 	ShowHealth = false, -- a bar on the left of the character
+	ShowMaxHealth = false, -- the max number next to the top of the health (and chakra) bar
+	ShowChakraText = false, -- current chakra as a number next to the bottom of the chakra bar
+	ShowChakra = false, -- a blue bar on the right of the character (character attributes Chakra / MaxChakra)
 	ShowBox = false, -- a box around the character
 	CloseDistance = 250, -- distance shows under the character up to here
 	ShowUnloaded = true, -- draw streamed-out players at their last known spot (dimmed, marked "last seen")
@@ -196,6 +199,11 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 				Box = self:Create("Square", { Filled = false, Thickness = 1, Visible = false }),
 				HealthBack = self:Create("Square", { Filled = true, Color = Color3.new(0, 0, 0), Transparency = 0.6, Visible = false }),
 				HealthFill = self:Create("Square", { Filled = true, Visible = false }),
+				MaxHealth = self:Create("Text", { Center = false, Outline = true, Visible = false }),
+				ChakraBack = self:Create("Square", { Filled = true, Color = Color3.new(0, 0, 0), Transparency = 0.6, Visible = false }),
+				ChakraFill = self:Create("Square", { Filled = true, Color = Color3.fromRGB(70, 150, 255), Visible = false }),
+				MaxChakra = self:Create("Text", { Center = false, Outline = true, Visible = false }),
+				ChakraNow = self:Create("Text", { Center = false, Outline = true, Visible = false }),
 				Distance = self:Create("Text", { Center = true, Outline = true, Visible = false }),
 			}
 			State.Extras[Player] = Extra
@@ -296,7 +304,7 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 							-- box, health bar and close-range distance (loaded characters only)
 							local X1, Y1, X2, Y2
 							local Close = O.ShowDistance and Live and Distance <= (O.CloseDistance or 250)
-							if Live and (O.ShowBox or O.ShowHealth or Close) then
+							if Live and (O.ShowBox or O.ShowHealth or O.ShowChakra or Close) then
 								X1, Y1, X2, Y2 = ScreenBox(Camera, Character)
 							end
 							if X1 then
@@ -326,6 +334,57 @@ function BagrogiDrawing:SetNames(Enabled, Options)
 									Extra.HealthFill.Position = Vector2.new(BarX, Y2 - FillHeight)
 									Extra.HealthFill.Size = Vector2.new(W, FillHeight)
 									Extra.HealthFill.Color = Color3.fromRGB(255, 60, 60):Lerp(Color3.fromRGB(70, 230, 90), Health)
+								end
+								local ShowMax = ShowBar and O.ShowMaxHealth == true
+								Extra.MaxHealth.Visible = ShowMax
+								if ShowMax then
+									local MaxText = Extra.MaxHealth
+									MaxText.Text = tostring(math.floor(Humanoid.MaxHealth + 0.5))
+									MaxText.Size = math.max(Size - 2, 7)
+									MaxText.Font = O.Font
+									MaxText.Color = Color3.fromRGB(70, 230, 90)
+									-- right next to the top of the bar, on its left
+									local Bounds = MaxText.TextBounds
+									MaxText.Position = Vector2.new(X1 - (O.HealthBarWidth or 3) - 7 - Bounds.X, Y1 - 1)
+								end
+								local Chakra, MaxChakra = tonumber(Character:GetAttribute("Chakra")), tonumber(Character:GetAttribute("MaxChakra"))
+								local ShowChakra = O.ShowChakra == true and Chakra ~= nil and MaxChakra ~= nil
+								Extra.ChakraBack.Visible = ShowChakra
+								Extra.ChakraFill.Visible = ShowChakra
+								Extra.MaxChakra.Visible = ShowChakra and O.ShowMaxHealth == true
+								Extra.ChakraNow.Visible = ShowChakra and O.ShowChakraText == true
+								if ShowChakra then
+									local Fill = math.clamp(Chakra / math.max(MaxChakra, 1), 0, 1)
+									local W = O.HealthBarWidth or 3
+									local BarX = X2 + 3
+									Extra.ChakraBack.Position = Vector2.new(BarX - 1, Y1 - 1)
+									Extra.ChakraBack.Size = Vector2.new(W + 2, (Y2 - Y1) + 2)
+									local FillHeight = (Y2 - Y1) * Fill
+									Extra.ChakraFill.Position = Vector2.new(BarX, Y2 - FillHeight)
+									Extra.ChakraFill.Size = Vector2.new(W, FillHeight)
+									if O.ShowMaxHealth then
+										local MaxText = Extra.MaxChakra
+										MaxText.Text = tostring(math.floor(MaxChakra + 0.5))
+										MaxText.Size = math.max(Size - 2, 7)
+										MaxText.Font = O.Font
+										MaxText.Color = Color3.fromRGB(70, 150, 255)
+										MaxText.Position = Vector2.new(BarX + W + 4, Y1 - 1)
+									end
+									if O.ShowChakraText then
+										local NowText = Extra.ChakraNow
+										NowText.Text = tostring(math.floor(Chakra + 0.5))
+										NowText.Size = math.max(Size - 2, 7)
+										NowText.Font = O.Font
+										NowText.Color = Color3.fromRGB(150, 200, 255)
+										-- bottom of the bar, so it never covers the max number at the top
+										NowText.Position = Vector2.new(BarX + W + 4, Y2 - NowText.TextBounds.Y + 1)
+										-- a far (short) character: no room for two numbers, show "now/max" once at the top
+										if O.ShowMaxHealth and (Y2 - Y1) < NowText.TextBounds.Y * 2 + 2 then
+											Extra.MaxChakra.Visible = false
+											NowText.Text = ("%d/%d"):format(math.floor(Chakra + 0.5), math.floor(MaxChakra + 0.5))
+											NowText.Position = Vector2.new(BarX + W + 4, Y1 - 1)
+										end
+									end
 								end
 								Extra.Distance.Visible = Close == true
 								if Close then
