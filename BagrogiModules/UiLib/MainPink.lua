@@ -16,6 +16,15 @@ until game:GetService("Players").LocalPlayer
 if game:GetService("CoreGui"):FindFirstChild("BagrogiImGui") then
 	game:GetService("CoreGui"):FindFirstChild("BagrogiImGui"):Destroy()
 end
+-- the previous run's input connections (they're on UserInputService, so destroying the gui doesn't end them)
+if getgenv().BagrogiUiConnections then
+	for _, connection in ipairs(getgenv().BagrogiUiConnections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+end
+getgenv().BagrogiUiConnections = {}
 
 if getgenv().Connections and getgenv().Connections["ClearConnectionsFunction"] then
 	getgenv().Connections["ClearConnectionsFunction"]()
@@ -1183,18 +1192,18 @@ do
 	mouse.held = false
 	mouse.InputBegan = event.new()
 	mouse.InputEnded = event.new()
-	UserInputService.InputBegan:Connect(function(inputObject)
+	table.insert(getgenv().BagrogiUiConnections, UserInputService.InputBegan:Connect(function(inputObject)
 		if inputObject.UserInputType == Enum.UserInputType.MouseButton1 then
 			mouse.held = true
 			mouse.InputBegan:Fire()
 		end
-	end)
-	UserInputService.InputEnded:Connect(function(inputObject)
+	end))
+	table.insert(getgenv().BagrogiUiConnections, UserInputService.InputEnded:Connect(function(inputObject)
 		if inputObject.UserInputType == Enum.UserInputType.MouseButton1 then
 			mouse.held = false
 			mouse.InputEnded:Fire()
 		end
-	end)
+	end))
 end
 
 -- mouse position in the same space as AbsolutePosition (removes the top bar inset,
@@ -1627,6 +1636,29 @@ local settings = {
 
 local library
 library = {
+	-- hide/show every window of the lib (the hide key in Settings calls this)
+	setHidden = function(hidden)
+		if ScreenGui and ScreenGui.Parent then
+			ScreenGui.Enabled = not hidden
+		end
+	end,
+	isHidden = function()
+		return ScreenGui ~= nil and ScreenGui.Parent ~= nil and not ScreenGui.Enabled
+	end,
+	-- removes the whole UI and its input connections
+	terminate = function()
+		for _, connection in ipairs(getgenv().BagrogiUiConnections or {}) do
+			pcall(function()
+				connection:Disconnect()
+			end)
+		end
+		getgenv().BagrogiUiConnections = {}
+		if ScreenGui then
+			pcall(function()
+				ScreenGui:Destroy()
+			end)
+		end
+	end,
 	new = function(options)
 		local cache = {}
 		local self = {
@@ -1842,6 +1874,11 @@ library = {
 
 					function self.getColor()
 						return ImageLabel.ImageColor3
+					end
+
+					function self.setText(text)
+						button.Text = text
+						button.Size = UDim2.new(0, button.TextBounds.X + 20, 0, 20)
 					end
 
 					function self:Destroy()
@@ -3210,6 +3247,7 @@ library = {
 					folder = "Bagrogi",
 					name = options.text,
 					values = {}, -- your script's values table; saved/loaded as the config
+					onTerminate = function() end, -- your script's own shutdown, run by the Terminate button before the UI goes (key is lowercased by settings.handle)
 				})
 				.handle(settingsOptions)
 
@@ -3256,6 +3294,55 @@ library = {
 			end
 
 			local tab = self.new({ text = settingsOptions.text })
+
+			--// Interface: hide key + terminate
+			local interfaceUi = tab.new("folder", { text = "Interface" })
+			local hideKeyButton = interfaceUi.new("button", { text = "Hide Key: " .. tostring(meta.hideKey or "RightShift") })
+			local terminateButton = interfaceUi.new("button", { text = "Terminate Script" })
+			meta.hideKey = meta.hideKey or "RightShift"
+			local waitingForKey = false
+			hideKeyButton.event:Connect(function()
+				waitingForKey = true
+				hideKeyButton.setText("Hide Key: press a key... (Esc = cancel)")
+			end)
+			table.insert(getgenv().BagrogiUiConnections, UserInputService.InputBegan:Connect(function(input)
+				if input.UserInputType ~= Enum.UserInputType.Keyboard then
+					return
+				end
+				if waitingForKey then
+					waitingForKey = false
+					if input.KeyCode ~= Enum.KeyCode.Escape and input.KeyCode ~= Enum.KeyCode.Unknown then
+						meta.hideKey = input.KeyCode.Name
+						saveMeta()
+					end
+					hideKeyButton.setText("Hide Key: " .. meta.hideKey)
+					return
+				end
+				-- not while typing in a text box (chat, search fields)
+				if UserInputService:GetFocusedTextBox() then
+					return
+				end
+				if input.KeyCode.Name == meta.hideKey then
+					library.setHidden(not library.isHidden())
+				end
+			end))
+			local confirmUntil = 0
+			terminateButton.event:Connect(function()
+				if os.clock() > confirmUntil then
+					confirmUntil = os.clock() + 3
+					terminateButton.setText("Click again to terminate")
+					task.delay(3, function()
+						if os.clock() >= confirmUntil then
+							pcall(terminateButton.setText, "Terminate Script")
+						end
+					end)
+					return
+				end
+				if typeof(settingsOptions.onterminate) == "function" then
+					pcall(settingsOptions.onterminate)
+				end
+				library.terminate()
+			end)
 
 			--// Theme
 			local themeFolderUi = tab.new("folder", { text = "Theme" })
