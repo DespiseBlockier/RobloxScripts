@@ -9,7 +9,8 @@
 		local Switch = Folder.new("switch", { text = "On", flag = "SomeValue", on = true, save = false })
 		Switch.event:Connect(function(Value) end) ; Switch.set(true)
 		-- also "slider" (min/max/value), "button", "label" (setText), "dropdown" (multi, new(option) -> {Select, Remove}),
-		-- "dock" (one row in ImGui; here just more lines in the same box), "color" (color)
+		-- "dock" (one row in ImGui; here just more lines in the same box), "color" (color),
+		-- "textbox" (value, placeholder; event fires with the text, set(text))
 		Window.newSettings({ text = "Settings", folder = "Bagrogi", name = "Game", values = Values, onTerminate = fn })
 
 	Config files are the same as MainPink's (<folder>/<name>/configs/<slot>.json and <folder>/<name>/settings.json),
@@ -217,6 +218,32 @@ function Adapter.new(Options)
 					Slider:SetText(tostring(Text))
 				end
 				Element.obsidian = Slider
+				Register(Element, Data)
+
+			elseif Type == "textbox" then
+				Element.value = tostring(Data.value or "")
+				local Input = Groupbox:AddInput(Data.flag and ("Bagrogi_" .. Data.flag) or NewId("Input"), {
+					Text = tostring(Data.text or "Text"),
+					Default = Element.value,
+					Placeholder = tostring(Data.placeholder or "type here"),
+					ClearTextOnFocus = false,
+					Finished = false,
+					Callback = function(Value)
+						Value = tostring(Value or "")
+						if Value ~= Element.value then
+							Element.value = Value
+							Fire(Value)
+						end
+					end,
+				})
+				function Element.set(Value)
+					Value = tostring(Value or "")
+					Input:SetValue(Value)
+				end
+				function Element.setText(Text)
+					Input:SetText(tostring(Text))
+				end
+				Element.obsidian = Input
 				Register(Element, Data)
 
 			elseif Type == "color" then
