@@ -1687,7 +1687,7 @@ library = {
 			if type(rawOptions) == "table" and rawOptions.save == false then
 				return
 			end
-			if o.type ~= "switch" and o.type ~= "slider" and o.type ~= "dropdown" then
+			if o.type ~= "switch" and o.type ~= "slider" and o.type ~= "dropdown" and o.type ~= "textbox" then
 				return
 			end
 			local k = (type(rawOptions) == "table" and type(rawOptions.flag) == "string" and rawOptions.flag)
@@ -1887,6 +1887,112 @@ library = {
 
 					self.options = buttonOptions
 					self.self = button
+					self.event = event.new()
+					return self
+				end
+
+				-- text box: { text = label, value = starting text, placeholder = grey hint, hidden = show dots unless focused,
+				-- width = box width }; event fires with the text when you press enter or click away; set(text) changes it
+				function types.textbox(textboxOptions)
+					local self = {}
+					self.eventBlock = false
+
+					textboxOptions = settings
+						.new({
+							text = "Text",
+							value = "",
+							placeholder = "type here",
+							hidden = false,
+							width = 150,
+							color = options.color,
+							rounding = options.rounding,
+						})
+						.handle(textboxOptions)
+
+					local holder = new("Button")
+					holder.Parent = items
+					holder.AutoButtonColor = false
+					holder.Text = "  " .. textboxOptions.text .. ":"
+					holder.TextXAlignment = Enum.TextXAlignment.Left
+					local labelWidth = holder.TextBounds.X + 14
+					holder.Size = UDim2.new(0, labelWidth + textboxOptions.width + 6, 0, 20)
+
+					local ImageLabel = holder:FindFirstChild("ImageLabel")
+					local Layer = holder:FindFirstChild("Layer")
+					ImageLabel.ImageColor3 = tint(textboxOptions.color)
+					Layer.ImageColor3 = tint(tint(textboxOptions.color))
+					ImageLabel.SliceScale = textboxOptions.rounding / 100
+					Layer.SliceScale = textboxOptions.rounding / 100
+
+					local box = Instance.new("TextBox")
+					box.Name = "Input"
+					box.Parent = holder
+					box.BackgroundColor3 = Color3.fromRGB(20, 22, 20)
+					box.BackgroundTransparency = 0.25
+					box.BorderSizePixel = 0
+					box.Position = UDim2.new(0, labelWidth, 0, 2)
+					box.Size = UDim2.new(0, textboxOptions.width, 1, -4)
+					box.ZIndex = holder.ZIndex + 3
+					box.Font = holder.Font
+					box.TextSize = holder.TextSize
+					box.TextColor3 = Color3.fromRGB(235, 235, 235)
+					box.PlaceholderText = textboxOptions.placeholder
+					box.PlaceholderColor3 = Color3.fromRGB(120, 120, 120)
+					box.TextXAlignment = Enum.TextXAlignment.Left
+					box.ClearTextOnFocus = false
+					box.ClipsDescendants = true
+					box.TextTruncate = Enum.TextTruncate.AtEnd
+					local corner = Instance.new("UICorner")
+					corner.CornerRadius = UDim.new(0, 3)
+					corner.Parent = box
+					local padding = Instance.new("UIPadding")
+					padding.PaddingLeft = UDim.new(0, 4)
+					padding.Parent = box
+
+					self.value = tostring(textboxOptions.value or "")
+					local function show()
+						if textboxOptions.hidden and not box:IsFocused() and self.value ~= "" then
+							box.Text = string.rep("•", math.min(#self.value, 16))
+						else
+							box.Text = self.value
+						end
+					end
+					show()
+					box.Focused:Connect(function()
+						box.Text = self.value
+					end)
+					box.FocusLost:Connect(function()
+						local changed = box.Text ~= self.value
+						self.value = box.Text
+						show()
+						if changed and not self.eventBlock then
+							self.event:Fire(self.value)
+						end
+					end)
+
+					function self.set(text)
+						text = tostring(text or "")
+						local changed = text ~= self.value
+						self.value = text
+						show()
+						if changed and not self.eventBlock then
+							self.event:Fire(self.value)
+						end
+					end
+
+					function self.setText(text)
+						holder.Text = "  " .. tostring(text) .. ":"
+						labelWidth = holder.TextBounds.X + 14
+						box.Position = UDim2.new(0, labelWidth, 0, 2)
+						holder.Size = UDim2.new(0, labelWidth + textboxOptions.width + 6, 0, 20)
+					end
+
+					function self:Destroy()
+						holder:Destroy()
+					end
+
+					self.options = textboxOptions
+					self.self = holder
 					self.event = event.new()
 					return self
 				end
@@ -3456,6 +3562,8 @@ library = {
 					return o.value
 				elseif o.type == "dropdown" then
 					return o.selected
+				elseif o.type == "textbox" then
+					return o.value
 				end
 			end
 			local function setValue(o, value)
@@ -3467,6 +3575,8 @@ library = {
 				elseif o.type == "slider" and type(value) == "number" then
 					o.set(value)
 				elseif o.type == "dropdown" and o.set and (type(value) == "string" or (type(value) == "table" and rawget(o, "multi"))) then
+					o.set(value)
+				elseif o.type == "textbox" and type(value) == "string" then
 					o.set(value)
 				end
 			end
