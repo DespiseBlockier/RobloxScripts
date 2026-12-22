@@ -108,9 +108,15 @@ function Adapter.new(Options)
 	local Registry = {} -- flag -> element (switches, sliders, dropdowns that save)
 	Window.registry = Registry
 
+	-- wider than Obsidian's 720 with a slimmer sidebar, so long option names fit (kept inside small screens)
+	local Screen = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local Width = math.floor(math.clamp(Screen.X - 40, 560, 940))
+	local Height = math.floor(math.clamp(Screen.Y - 60, 400, 640))
 	local ObsidianWindow = Library:CreateWindow({
 		Title = tostring(Options.text or "Bagrogi Hub"),
 		Footer = "Bagrogi Hub",
+		Size = UDim2.fromOffset(Width, Height),
+		SidebarWidth = 170,
 		Center = true,
 		AutoShow = true,
 		NotifySide = "Right",
@@ -179,6 +185,8 @@ function Adapter.new(Options)
 				Element.on = Data.on == true
 				local Toggle = Groupbox:AddToggle(Data.flag and ("Bagrogi_" .. Data.flag) or NewId("Toggle"), {
 					Text = tostring(Data.text or "Toggle"),
+					-- hovering shows the whole name when a long one gets cut off
+					Tooltip = #tostring(Data.text or "") > 30 and tostring(Data.text) or nil,
 					Default = Element.on,
 					Callback = function(Value)
 						Element.on = Value
@@ -428,7 +436,12 @@ function Adapter.new(Options)
 	-- tabs: each ImGui folder becomes an Obsidian groupbox, alternating left and right
 	function Window.new(TabOptions)
 		TabOptions = TabOptions or {}
-		local Tab = { obsidian = ObsidianWindow:AddTab(tostring(TabOptions.text or "Tab"), TabOptions.icon) }
+		local Icons = { Main = "house", ["Auto Farm"] = "wheat", Visuals = "eye", Other = "layout-grid", Dev = "code", Settings = "settings" }
+		local Icon = TabOptions.icon or Icons[tostring(TabOptions.text)]
+		if Icon and Library.GetIcon and not Library:GetIcon(Icon) then
+			Icon = nil -- not in this Obsidian's icon set
+		end
+		local Tab = { obsidian = ObsidianWindow:AddTab(tostring(TabOptions.text or "Tab"), Icon) }
 		local Count = 0
 		local Loose -- a groupbox for elements put straight on the tab
 		function Tab.new(Type, Data)
