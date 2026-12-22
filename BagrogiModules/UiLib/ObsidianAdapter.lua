@@ -211,6 +211,11 @@ function Adapter.new(Options)
 					Min = Min,
 					Max = Max,
 					Rounding = 0,
+					-- optional: Data.format(value) -> text shown on the bar instead of "value/max"
+					FormatDisplayValue = type(Data.format) == "function" and function(_, Value)
+						local Ok, Text = pcall(Data.format, Value)
+						return Ok and Text or nil
+					end or nil,
 					Callback = function(Value)
 						Element.value = Value
 						Fire(Value)
@@ -244,6 +249,14 @@ function Adapter.new(Options)
 						end
 					end,
 				})
+				-- Obsidian scales box text to fit, so long text turns tiny: keep it a readable size and clip instead
+				local Box = Input.Holder and Input.Holder:FindFirstChildWhichIsA("TextBox")
+				if Box then
+					Box.TextScaled = false
+					Box.TextSize = 14
+					Box.ClipsDescendants = true
+					Box.TextTruncate = Enum.TextTruncate.AtEnd
+				end
 				function Element.set(Value)
 					Value = tostring(Value or "")
 					Input:SetValue(Value)
